@@ -47,6 +47,27 @@ export class SoundFX {
     return this.muted;
   }
 
+  unlock() {
+    if (!this.muted) this.ensureContext();
+  }
+
+  playCountdown(go: boolean) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const tone = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    const end = t + (go ? 0.24 : 0.11);
+    tone.frequency.value = go ? 1240 : 740;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.18, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    tone.connect(gain).connect(this.masterGain);
+    tone.start(t);
+    tone.stop(end);
+  }
+
   playPull(team: 0 | 1, intensity = 1): void {
     if (this.muted) return;
     const nowMs = performance.now();

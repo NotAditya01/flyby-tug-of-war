@@ -40,6 +40,8 @@ export interface ArenaState {
   totalPulls: bigint;
 }
 
+export type Team = typeof TEAM_CYAN | typeof TEAM_EMBER;
+
 export interface PullOutcome {
   ms: number;
   block: bigint;
@@ -76,8 +78,8 @@ export function isSettleReady(state: ArenaState): boolean {
 }
 
 /** Persistent random 32-byte session key in localStorage. No Stellar wallet needed. */
-export function sessionKeyFor(home: string): Uint8Array {
-  const storageKey = `tugofwar-player:${home}`;
+export function sessionKeyFor(home: string, role: "human" | "ai" = "human"): Uint8Array {
+  const storageKey = role === "ai" ? `tugofwar:ai-key:${home}` : `tugofwar-player:${home}`;
   try {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
@@ -123,6 +125,8 @@ export class ArenaClient {
   readonly player?;
   readonly playerLabel: string;
   #home;
+  private aiPlayer?: ReturnType<Flyby["wallet"]>;
+  #aiFunded?: Promise<void>;
   #funded?: Promise<void>;
 
   constructor(flyby: Flyby | undefined, contracts: AppContracts, key: Uint8Array) {
@@ -145,6 +149,20 @@ export class ArenaClient {
       this.#funded = undefined;
       throw e;
     }));
+  }
+
+  prepareAI(): Promise<void> {
+    if (!this.flyby || this.contracts.network.passphrase !== "Test SDF Network ; September 2015") {
+      return Promise.reject(new Error("AI requires a live Stellar Testnet session"));
+    }
+    this.aiPlayer ??= this.flyby.wallet(sessionKeyFor(this.contracts.home, "ai"));
+    if (toBase58(this.aiPlayer.account.address) === toBase58(this.player!.account.address)) {
+      return Promise.reject(new Error("AI needs a separate session key"));
+    }
+    return this.#aiFunded ??= fund(this.flyby, this.aiPlayer.account.address).catch(error => {
+      this.#aiFunded = undefined;
+      throw error;
+    });
   }
 
   /** Discovers the live shared arena delegation registered under key "arena" on Stellar. */
@@ -190,12 +208,17 @@ export class ArenaClient {
   }
 
   /** Fires one pull transaction immediately (callers can fire many in parallel). */
-  async pull(team: typeof TEAM_CYAN | typeof TEAM_EMBER, power = PULL_POWER): Promise<PullOutcome> {
-    if (!this.player || !this.flyby) throw new Error("Session is offline");
+  pull(team: Team, power = PULL_POWER): Promise<PullOutcome> {
+    return this.pullAs("human", team, power);
+  }
+
+  async pullAs(who: "human" | "ai", team: Team, power = PULL_POWER): Promise<PullOutcome> {
+    const player = who === "ai" ? this.aiPlayer : this.player;
+    if (!player || !this.flyby) throw new Error("Session is offline");
     if (this.delegation === undefined) throw new Error("Arena is not delegated to this session yet");
     const started = performance.now();
     const result = await run(
-      this.player,
+      player,
       pull.invocation(this.appAddress, gas(), {
         delegation: this.delegation,
         team,

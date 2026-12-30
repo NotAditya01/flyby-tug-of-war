@@ -8,7 +8,7 @@ export interface GameVisualState {
 }
 
 export interface GameCanvasOptions {
-  onSidePull?: (team: 0 | 1) => void;
+  onSidePull?: (team: 0 | 1) => 0 | 1 | undefined;
 }
 
 interface Cloud {
@@ -175,7 +175,7 @@ function seededRand(seed: number): () => number {
 export class GameCanvas {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly onSidePull: ((team: 0 | 1) => void) | undefined;
+  private readonly onSidePull: ((team: 0 | 1) => 0 | 1 | undefined) | undefined;
   private readonly resizeObserver: ResizeObserver | null;
   private readonly motionQuery: MediaQueryList | null;
 
@@ -418,7 +418,8 @@ export class GameCanvas {
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const team: 0 | 1 = x < rect.width * 0.5 ? 0 : 1;
+    const team = this.onSidePull(x < rect.width * 0.5 ? 0 : 1);
+    if (team === undefined) return;
 
     this.ripples.push({
       x,
@@ -429,7 +430,6 @@ export class GameCanvas {
       maxLife: 0.42,
       color: team === 0 ? COBALT_TEAM.ripple : VERMILION_TEAM.ripple,
     });
-    this.onSidePull(team);
   }
 
   private seedEnvironment(): void {

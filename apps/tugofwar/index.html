@@ -1,9 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software">
+
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f7efe0" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="gaming" />
     <title>Tug of War · Flyby</title>
     <link rel="icon" href="data:," />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,7 +24,61 @@
       aria-label="Sunlit tug-of-war arena. Tap the left half to pull Cobalt or the right half to pull Vermilion."
     ></canvas>
 
-    <div class="hud">
+    <main id="title-screen">
+      <h1 data-enter><span>TUG</span> <em>OF</em> <span>WAR</span></h1>
+      <p>Real-time parallel rope pulls on Stellar — ~10 ms Flyby blocks, settled on-chain.</p>
+      <div class="modes">
+        <button class="arcade primary" id="vs-ai" aria-expanded="false" aria-controls="setup">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="4"/><path d="M12 7V3m-2 0h4M8 13v2m8-2v2M1 12v4m22-4v4"/></svg>
+          Play vs AI
+        </button>
+        <button class="arcade" id="multi">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"/></svg>
+          Live Multiplayer
+        </button>
+      </div>
+      <section id="setup" hidden aria-label="AI match settings">
+        <div class="settings">
+          <div>Pick Side<div role="radiogroup" aria-label="Pick Side" id="side"></div></div>
+          <div>AI Pace<div role="radiogroup" aria-label="AI Pace" id="pace"></div></div>
+          <button class="arcade primary" id="start">Start Match</button>
+        </div>
+        <small>Shared arena · Other players can pull too.</small>
+      </section>
+      <nav><button data-info>How it works</button> · <a href="https://github.com/NotAditya01/flyby-tug-of-war" target="_blank" rel="noopener">GitHub ↗</a></nav>
+    </main>
+
+    <dialog id="info" aria-labelledby="info-heading">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2 id="info-heading">How it works</h2>
+      <section>
+        <h3>Parallel pulls with <code>Sums&lt;Arena&gt;</code></h3>
+        <div class="lanes"><strong>Human pull +1</strong><strong>AI pull +1</strong><b>One Flyby block<br>~10 ms</b></div>
+        Project Thruput adds each pull to a <code>u64</code> counter. Both transactions can land in the same block without locking the arena or reverting over a shared write.
+      </section>
+      <section>
+        <h3>From your browser to Stellar Testnet</h3>
+        <ol>
+          <li>Your browser signs with a session key. No wallet popup.</li>
+          <li><b id="gateway"></b> processes pulls in ~10 ms blocks.</li>
+          <li>Settle at a lead of 25 or 40 total pulls. Stellar’s <code>flyby_check</code> prevents rounds, wins and total pulls from going backwards.</li>
+        </ol>
+      </section>
+      <section>
+        <h3>Live on-chain proof</h3>
+        <p id="proof"></p>
+        <div class="proof-links">
+          <a id="link-stellar" target="_blank" rel="noopener" hidden>Stellar contract ↗</a>
+          <a id="session-link" target="_blank" rel="noopener">Flyby status ↗</a>
+          <a href="https://github.com/NotAditya01/flyby-tug-of-war" target="_blank" rel="noopener">GitHub ↗</a>
+        </div>
+        <small>Stellar Testnet · This prototype trusts the session operator.</small>
+      </section>
+    </dialog>
+
+    <div class="hud" id="hud" hidden>
+      <button class="arcade" id="menu">‹ Menu</button>
+      <div id="countdown" role="status" hidden></div>
       <!-- Top Broadcast Scoreboard floating over the sky -->
       <header class="scoreboard" aria-label="Match scoreboard">
         <div class="team-score team-cobalt">
@@ -74,7 +131,9 @@
 
       <!-- Bottom Tactile Arcade Controls -->
       <div class="controls-dock">
+        <div id="streak" hidden></div>
         <div class="controls-row">
+          <span id="bot" hidden></span>
           <button
             type="button"
             class="pedal pedal-cobalt"
@@ -116,19 +175,8 @@
             <button type="button" class="util-link" id="sound-btn" aria-pressed="false">
               Sound On
             </button>
-            <span class="util-sep" id="contract-sep" aria-hidden="true" hidden>·</span>
-            <a
-              class="util-link"
-              id="link-stellar"
-              href="#"
-              target="_blank"
-              rel="noopener noreferrer"
-              hidden
-            >Stellar Contract ↗</a>
-            <span class="util-sep trust-sep" aria-hidden="true">·</span>
-            <span class="trust-notice" id="trust-notice">
-              Stellar Testnet · Flyby (~10 ms blocks) · Operator trusted (prototype)
-            </span>
+            <span class="util-sep" aria-hidden="true">·</span>
+            <button class="util-link" data-info>How it works</button>
           </div>
         </footer>
       </div>

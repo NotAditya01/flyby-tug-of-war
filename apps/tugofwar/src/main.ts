@@ -1,5 +1,6 @@
 import { engineAddress, needsTokens, openFlyby } from "@flyby/sdk";
-import { $, able, whyNot } from "../../buttons.ts";
+import { AIOpponent, type Pace } from "./ai-opponent.ts";
+import { $, choices, able, whyNot } from "../../buttons.ts";
 import { GATEWAY } from "../../gateway.ts";
 import {
   type AppContracts,
@@ -65,18 +66,25 @@ const pullVermilionBtn = $<HTMLButtonElement>("pull-vermilion");
 const statusTextEl = $<HTMLElement>("status-text");
 const checkpointBtn = $<HTMLButtonElement>("checkpoint-btn");
 const soundBtn = $<HTMLButtonElement>("sound-btn");
-const contractSepEl = $<HTMLElement>("contract-sep");
-const linkStellarEl = $<HTMLAnchorElement>("link-stellar");
-const trustNoticeEl = $<HTMLElement>("trust-notice");
-
-// Boot Flyby & Stellar clients
-const contracts = (await (await fetch("/app.json")).json()) as AppContracts;
-const flyby = await openFlyby(GATEWAY, { expect: contracts }).catch((e) => {
-  console.warn("Could not connect to Flyby gateway:", e);
-  return undefined;
-});
-const playerKey = sessionKeyFor(contracts.home);
-const client = new ArenaClient(flyby, contracts, playerKey);
+const title = $("title-screen");
+const hud = $("hud");
+const info = $<HTMLDialogElement>("info");
+const setup = $("setup");
+const bot = $("bot");
+const streak = $("streak");
+const countdown = $("countdown");
+let mode: "menu" | "ai" | "multi" = "menu";
+let side: TeamIndex = 0;
+let pace: Pace = "fast";
+let generation = 0;
+let aiReady = false;
+let counting = false;
+let countTimer: number | undefined;
+let lastTap = 0;
+let taps = 0;
+let streakTimer: number | undefined;
+let flyby: Awaited<ReturnType<typeof openFlyby>> | undefined;
+let client: ArenaClient;
 
 // Audio & 60fps Canvas world
 const sound = new SoundFX();
@@ -93,21 +101,25 @@ soundBtn.addEventListener("click", () => {
 });
 
 const game = new GameCanvas(arenaCanvasEl, {
-  onSidePull: (team: TeamIndex) => {
+  onSidePull: (half: TeamIndex) => {
+    const team = mode === "ai" ? side : half;
+    if (!firePull(toTeamId(team))) return;
     const btn = team === 0 ? pullCobaltBtn : pullVermilionBtn;
     flashPressed(btn);
-    firePull(toTeamId(team));
+    return team;
   },
 });
 
 // Live state
 let confirmedState: ArenaState | null = null;
 let readyToPlay = false;
+let synced = false;
+let retryRead: number | undefined;
 let settling = false;
 let inFlight = 0;
 let pendingCobalt = 0;
 let pendingVermilion = 0;
-let latestBlock = flyby ? BigInt(flyby.status.block) : 0n;
+let latestBlock = 0n;
 let lastLatencyMs: number | undefined;
 let lastTensionAt = 0;
 let wasHighTension = false;
@@ -115,16 +127,96 @@ let lastRefillAttempt = 0;
 let statusOverride: { text: string; until: number } | undefined;
 let toastTimer: number | undefined;
 
-// Explorer link (dynamic — never hardcoded)
-const links = explorerLinks(contracts, flyby?.url);
-if (links.stellarContract) {
-  linkStellarEl.href = links.stellarContract;
-  linkStellarEl.hidden = false;
-  contractSepEl.hidden = false;
+const opponent = new AIOpponent(
+  () => {
+    if (!confirmedState) return 0;
+    const lead = Number(confirmedState.cyanPulls - confirmedState.emberPulls);
+    return side === 0 ? lead : -lead;
+  },
+  () => firePull(side === 0 ? TEAM_EMBER : TEAM_CYAN, "ai"),
+);
+
+choices($("side"), [0, 1] as const, 0, i => i ? "Vermilion" : "Cobalt", i => side = i);
+choices($("pace"), ["chill", "fast", "insane"] as const, pace, p => p[0]!.toUpperCase() + p.slice(1), p => pace = p);
+$("vs-ai").onclick = () => {
+  setup.hidden = !setup.hidden;
+  $("vs-ai").ariaExpanded = String(!setup.hidden);
+};
+$("multi").onclick = () => enter("multi");
+$("start").onclick = () => enter("ai");
+$("menu").onclick = () => enter("menu");
+for (const link of document.querySelectorAll("[data-info]")) {
+  link.addEventListener("click", () => {
+    info.showModal();
+    renderControls();
+  });
+}
+info.onclose = () => renderControls();
+document.addEventListener("visibilitychange", () => {
+  renderControls();
+  if (!document.hidden && readyToPlay) void refreshSession();
+});
+
+async function enter(next: typeof mode) {
+  const id = ++generation;
+  mode = next;
+  aiReady = false;
+  counting = false;
+  clearTimeout(countTimer);
+  countdown.hidden = streak.hidden = winToastEl.hidden = true;
+  taps = 0;
+  title.hidden = next !== "menu";
+  hud.hidden = next === "menu";
+  bot.hidden = next !== "ai";
+  bot.textContent = "AI · " + pace.toUpperCase();
+  bot.className = side === 0 ? "red" : "blue";
+  hud.classList.toggle("solo", next === "ai");
+  arenaCanvasEl.ariaLabel = next === "ai" ? "Tap anywhere to pull your side" : "Tap left for Cobalt or right for Vermilion";
+  for (const [i, btn] of [pullCobaltBtn, pullVermilionBtn].entries()) {
+    btn.hidden = next === "ai" && side !== i;
+    const key = i === 0 ? "A" : "L";
+    const keys = next === "ai" ? "Space / " + key : key;
+    btn.querySelector(".keycap")!.textContent = keys;
+    btn.ariaLabel = btn.querySelector(".pedal-label")!.textContent + " (" + keys + ")";
+  }
+  renderControls();
+  if (next === "menu") {
+    $("vs-ai").focus({ preventScroll: true });
+    return;
+  }
+  sound.unlock();
+  if (readyToPlay) setStartup(synced ? "hidden" : "loading", "Syncing arena…");
+  if (next !== "ai") return;
+  await connected;
+  if (id !== generation || !readyToPlay) return;
+  setStartup("loading", "Preparing AI session…");
+  try {
+    await client.prepareAI();
+    if (id !== generation) return;
+    setStartup(synced ? "hidden" : "loading", "Syncing arena…");
+    aiReady = true;
+    counting = true;
+    renderControls();
+  } catch (error) {
+    if (id === generation) setStartup("error", whyNot(error));
+  }
 }
 
-if (flyby) {
-  trustNoticeEl.textContent = `Stellar Testnet · Flyby (~${flyby.status.blockMs} ms blocks) · Operator trusted (prototype)`;
+function countIn(step = 0) {
+  if (step === 4) {
+    counting = false;
+    countdown.hidden = true;
+    countTimer = undefined;
+    renderControls();
+    return;
+  }
+  countdown.hidden = false;
+  countdown.textContent = step === 3 ? "PULL!" : String(3 - step);
+  sound.playCountdown(step === 3);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    countdown.animate([{ scale: "1.35", opacity: 0.4 }, { scale: "1", opacity: 1 }], 180);
+  }
+  countTimer = window.setTimeout(() => countIn(step + 1), 450);
 }
 
 function setStatus(text: string, transientMs?: number) {
@@ -139,6 +231,7 @@ function setStatus(text: string, transientMs?: number) {
 function renderDefaultStatus() {
   if (statusOverride && performance.now() < statusOverride.until) return;
   statusOverride = undefined;
+  $("proof").textContent = latestBlock ? "Flyby block #" + latestBlock.toLocaleString("en-US") : startupTextEl.textContent;
   if (!flyby) {
     statusTextEl.textContent = "Offline · Showing last Stellar Testnet scoreboard";
     return;
@@ -197,12 +290,29 @@ function renderStellar(state: ArenaState | null) {
   renderStars(vermilionStarsEl, state.emberWins);
 }
 
+function active() {
+  return mode !== "menu" && readyToPlay && synced && !settling && !document.hidden && !info.open &&
+    (mode !== "ai" || aiReady);
+}
+
 function renderControls() {
-  const canPull = readyToPlay && !settling;
-  able(pullCobaltBtn, canPull);
-  able(pullVermilionBtn, canPull);
-  able(checkpointBtn, readyToPlay && !settling);
-  able(settleBtn, readyToPlay && !settling);
+  const finished = !!confirmedState && isSettleReady(confirmedState);
+  const running = active() && !finished;
+  if (!running) {
+    clearTimeout(countTimer);
+    countTimer = undefined;
+    countdown.hidden = true;
+    stopKeyHold(0);
+    stopKeyHold(1);
+    for (const stop of stopHolds) stop();
+  } else if (counting && countTimer === undefined) countIn();
+  const canPull = running && !counting;
+  if (canPull && mode === "ai") opponent.start(pace);
+  else opponent.stop();
+  able(pullCobaltBtn, canPull && !pullCobaltBtn.hidden);
+  able(pullVermilionBtn, canPull && !pullVermilionBtn.hidden);
+  able(checkpointBtn, canPull);
+  able(settleBtn, active() && finished && inFlight === 0);
   settleLabelEl.textContent = settling ? "Settling on Stellar…" : "Settle Round on Stellar";
 }
 
@@ -238,7 +348,7 @@ function renderArena(state: ArenaState | null) {
   // Tension drumbeat when lead crosses 20+
   const highTension = absLead >= TENSION_THRESHOLD;
   const now = performance.now();
-  if (highTension && (!wasHighTension || now - lastTensionAt > TENSION_COOLDOWN_MS)) {
+  if (active() && highTension && (!wasHighTension || now - lastTensionAt > TENSION_COOLDOWN_MS)) {
     sound.playTension();
     lastTensionAt = now;
   }
@@ -297,7 +407,12 @@ function showWinToast(text: string) {
 }
 
 function applySessionState(next: ArenaState | null) {
-  if (!next) return;
+  if (!next) throw new Error("No session scoreboard");
+  if (!synced) {
+    synced = true;
+    clearTimeout(retryRead);
+    if (mode !== "ai" || aiReady) setStartup("hidden");
+  }
   const prev = confirmedState;
   confirmedState = next;
   if (prev && next.round > prev.round) {
@@ -312,12 +427,18 @@ function applySessionState(next: ArenaState | null) {
       winner = 1;
       msg = `Round ${prev.round} settled — Vermilion takes the star!`;
     }
-    sound.playVictory();
+    if (mode !== "menu") sound.playVictory();
     game.triggerVictory(winner);
-    showWinToast(msg);
+    if (mode !== "menu") showWinToast(msg);
+    if (mode === "ai") {
+      counting = true;
+      streak.hidden = true;
+      taps = 0;
+    }
     void refreshStellar();
   }
   renderArena(confirmedState);
+  renderControls();
 }
 
 // Serialized state reader so overlapping reads never overwrite newer state
@@ -338,6 +459,11 @@ async function refreshSession() {
       applySessionState(state);
     } while (readQueued);
   } catch (e) {
+    synced = false;
+    renderControls();
+    setStatus("Reconnecting to the arena…", 2200);
+    clearTimeout(retryRead);
+    retryRead = window.setTimeout(refreshSession, 1800);
     console.warn("Session read failed:", e);
   } finally {
     reading = false;
@@ -350,11 +476,13 @@ async function refreshStellar() {
     return null;
   });
   if (stellarState) renderStellar(stellarState);
+  return stellarState;
 }
 
 // True parallel fire — up to MAX_IN_FLIGHT without blocking the buttons
-function firePull(team: TeamId) {
-  if (!readyToPlay || settling) return;
+function firePull(team: TeamId, who: "human" | "ai" = "human") {
+  if (!active() || counting || !confirmedState || isSettleReady(confirmedState)) return;
+  if (mode === "ai" && (team === toTeamId(side)) !== (who === "human")) return;
   if (inFlight >= MAX_IN_FLIGHT) {
     setStatus(`Syncing ${MAX_IN_FLIGHT} pulls…`, 1400);
     return;
@@ -365,18 +493,31 @@ function firePull(team: TeamId) {
   if (idx === 0) pendingCobalt++;
   else pendingVermilion++;
 
+  if (who === "ai") {
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      bot.animate([{ scale: "1.1" }, { scale: "1" }], 140);
+    }
+  } else if (mode === "ai") {
+    const now = performance.now();
+    taps = now - lastTap < 360 ? taps + 1 : 1;
+    lastTap = now;
+    streak.hidden = taps < 3;
+    streak.textContent = taps + "× pull streak";
+    clearTimeout(streakTimer);
+    streakTimer = window.setTimeout(() => streak.hidden = true, 600);
+  }
   sound.playPull(idx, 1);
   game.triggerPull(idx, 1);
   pulseScore(idx);
   renderArena(confirmedState);
 
-  client.pull(team).then(
+  return client.pullAs(who, team).then(
     ({ ms, block }) => {
       inFlight = Math.max(0, inFlight - 1);
       if (idx === 0) pendingCobalt = Math.max(0, pendingCobalt - 1);
       else pendingVermilion = Math.max(0, pendingVermilion - 1);
       lastLatencyMs = ms;
-      sound.playConfirm();
+      if (active()) sound.playConfirm();
       game.triggerConfirm(idx);
       updateBlock(block);
       renderArena(confirmedState);
@@ -386,19 +527,20 @@ function firePull(team: TeamId) {
       inFlight = Math.max(0, inFlight - 1);
       if (idx === 0) pendingCobalt = Math.max(0, pendingCobalt - 1);
       else pendingVermilion = Math.max(0, pendingVermilion - 1);
-      if (needsTokens(e) && Date.now() - lastRefillAttempt > 4000) {
+      if (who === "human" && needsTokens(e) && Date.now() - lastRefillAttempt > 4000) {
         lastRefillAttempt = Date.now();
         setStatus("Topping up session tokens…", 4000);
-        void client.fund(true).then(() => setStatus("Ready to pull!", 1800));
+        void client.fund(true).then(() => setStatus("Ready to pull!", 1800), error => setStatus(whyNot(error), 4000));
       } else {
         setStatus(whyNot(e), 3200);
       }
       renderArena(confirmedState);
       void refreshSession();
     },
-  );
+  ).finally(renderControls);
 }
 
+const stopHolds: (() => void)[] = [];
 // Hold-to-pull button binding (~110 ms repeat)
 function bindPullButton(btn: HTMLButtonElement, team: TeamId) {
   let holdTimer: number | undefined;
@@ -410,6 +552,7 @@ function bindPullButton(btn: HTMLButtonElement, team: TeamId) {
     }
   };
 
+  stopHolds.push(stopHold);
   btn.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     if (btn.ariaDisabled === "true") return;
@@ -469,6 +612,7 @@ function stopKeyHold(team: TeamIndex) {
 }
 
 function teamFromKey(e: KeyboardEvent): TeamIndex | undefined {
+  if (mode === "ai" && e.code === "Space") return side;
   const k = e.key.toLowerCase();
   if (k === "a" || e.key === "ArrowLeft") return 0;
   if (k === "l" || e.key === "ArrowRight") return 1;
@@ -477,6 +621,13 @@ function teamFromKey(e: KeyboardEvent): TeamIndex | undefined {
 
 window.addEventListener("keydown", (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (info.open || mode === "menu") return;
+  if (e.key === "Escape") {
+    void enter("menu");
+    return;
+  }
+  const focusedControl = e.target instanceof HTMLButtonElement && e.target.matches(":focus-visible:not(.pedal)");
+  if (e.code === "Space" && (!roundBannerEl.hidden || focusedControl)) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const team = teamFromKey(e);
@@ -493,6 +644,7 @@ window.addEventListener("keyup", (e) => {
 });
 
 window.addEventListener("blur", () => {
+  for (const stop of stopHolds) stop();
   stopKeyHold(0);
   stopKeyHold(1);
 });
@@ -554,12 +706,23 @@ async function boot() {
   renderArena(null);
   setStartup("loading", "Connecting to Stellar Testnet…");
 
+  const contracts = await (await fetch("/app.json")).json() as AppContracts;
+  const links = explorerLinks(contracts, GATEWAY);
+  if (links.stellarContract) {
+    $<HTMLAnchorElement>("link-stellar").href = links.stellarContract;
+    $("link-stellar").hidden = false;
+  }
+  $<HTMLAnchorElement>("session-link").href = links.flybyStatus!;
+  $("gateway").textContent = new URL(GATEWAY, location.href).host;
+  flyby = await openFlyby(GATEWAY, { expect: contracts }).catch(() => undefined);
+  client = new ArenaClient(flyby, contracts, sessionKeyFor(contracts.home));
+  latestBlock = BigInt(flyby?.status.block ?? 0);
   const stellarBoot = refreshStellar();
 
   if (!flyby) {
     setStartup("error", "Flyby session offline · Showing last Stellar scoreboard");
     renderDefaultStatus();
-    await stellarBoot;
+    renderArena(await stellarBoot);
     window.setTimeout(() => setStartup("hidden"), 2600);
     return;
   }
@@ -570,7 +733,6 @@ async function boot() {
       console.warn("Initial faucet funding failed:", e);
       setStatus(whyNot(e), 4000);
     }),
-    stellarBoot,
   ]);
 
   if (delegation === undefined) {
@@ -603,7 +765,7 @@ async function boot() {
   readyToPlay = true;
   renderControls();
   renderDefaultStatus();
-  setStartup("hidden");
+  if (synced) setStartup("hidden");
 }
 
-void boot();
+const connected = boot().catch(error => setStartup("error", whyNot(error)));
