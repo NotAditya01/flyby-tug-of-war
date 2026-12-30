@@ -151,7 +151,7 @@ export class ArenaClient {
     }));
   }
 
-  prepareAI(): Promise<void> {
+  prepareAI(force = false): Promise<void> {
     if (!this.flyby || this.contracts.network.passphrase !== "Test SDF Network ; September 2015") {
       return Promise.reject(new Error("AI requires a live Stellar Testnet session"));
     }
@@ -159,6 +159,7 @@ export class ArenaClient {
     if (toBase58(this.aiPlayer.account.address) === toBase58(this.player!.account.address)) {
       return Promise.reject(new Error("AI needs a separate session key"));
     }
+    if (force) this.#aiFunded = undefined;
     return this.#aiFunded ??= fund(this.flyby, this.aiPlayer.account.address).catch(error => {
       this.#aiFunded = undefined;
       throw error;

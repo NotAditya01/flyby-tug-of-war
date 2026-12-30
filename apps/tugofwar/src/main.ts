@@ -17,8 +17,10 @@ import {
 import { GameCanvas, type GameVisualState } from "./game-canvas.ts";
 import { SoundFX } from "./sound.ts";
 
-const MAX_IN_FLIGHT = 20;
+const MAX_HUMAN_IN_FLIGHT = 12;
+const MAX_AI_IN_FLIGHT = 12;
 const HOLD_INTERVAL_MS = 110;
+const AI_HOLD_INTERVAL_MS = 230;
 const TENSION_THRESHOLD = 20;
 const TENSION_COOLDOWN_MS = 1200;
 
@@ -116,7 +118,8 @@ let readyToPlay = false;
 let synced = false;
 let retryRead: number | undefined;
 let settling = false;
-let inFlight = 0;
+let humanInFlight = 0;
+let aiInFlight = 0;
 let pendingCobalt = 0;
 let pendingVermilion = 0;
 let latestBlock = 0n;
@@ -124,16 +127,25 @@ let lastLatencyMs: number | undefined;
 let lastTensionAt = 0;
 let wasHighTension = false;
 let lastRefillAttempt = 0;
+let lastAiRefillAttempt = 0;
 let statusOverride: { text: string; until: number } | undefined;
 let toastTimer: number | undefined;
+
+const totalInFlight = () => humanInFlight + aiInFlight;
 
 const opponent = new AIOpponent(
   () => {
     if (!confirmedState) return 0;
-    const lead = Number(confirmedState.cyanPulls - confirmedState.emberPulls);
+    const cyan = Number(confirmedState.cyanPulls) + pendingCobalt;
+    const ember = Number(confirmedState.emberPulls) + pendingVermilion;
+    const lead = cyan - ember;
     return side === 0 ? lead : -lead;
   },
   () => firePull(side === 0 ? TEAM_EMBER : TEAM_CYAN, "ai"),
+  (surging) => {
+    if (mode !== "ai") return;
+    bot.textContent = surging ? "AI · SURGE!" : "AI · " + pace.toUpperCase();
+  },
 );
 
 choices($("side"), [0, 1] as const, 0, i => i ? "Vermilion" : "Cobalt", i => side = i);
@@ -312,7 +324,7 @@ function renderControls() {
   able(pullCobaltBtn, canPull && !pullCobaltBtn.hidden);
   able(pullVermilionBtn, canPull && !pullVermilionBtn.hidden);
   able(checkpointBtn, canPull);
-  able(settleBtn, active() && finished && inFlight === 0);
+  able(settleBtn, active() && finished && totalInFlight() === 0);
   settleLabelEl.textContent = settling ? "Settling on Stellar…" : "Settle Round on Stellar";
 }
 
@@ -379,7 +391,7 @@ function renderArena(state: ArenaState | null) {
     balance,
     round,
     roundReady,
-    inFlight,
+    inFlight: totalInFlight(),
   };
   game.setState(visualState);
 }
@@ -479,17 +491,19 @@ async function refreshStellar() {
   return stellarState;
 }
 
-// True parallel fire — up to MAX_IN_FLIGHT without blocking the buttons
+// True parallel fire — separate human & AI budgets so human mashing never starves the AI
 function firePull(team: TeamId, who: "human" | "ai" = "human") {
   if (!active() || counting || !confirmedState || isSettleReady(confirmedState)) return;
   if (mode === "ai" && (team === toTeamId(side)) !== (who === "human")) return;
-  if (inFlight >= MAX_IN_FLIGHT) {
-    setStatus(`Syncing ${MAX_IN_FLIGHT} pulls…`, 1400);
+  if (who === "human" && humanInFlight >= MAX_HUMAN_IN_FLIGHT) {
+    setStatus(`Syncing ${MAX_HUMAN_IN_FLIGHT} pulls…`, 1400);
     return;
   }
+  if (who === "ai" && aiInFlight >= MAX_AI_IN_FLIGHT) return;
 
   const idx = toTeamIndex(team);
-  inFlight++;
+  if (who === "human") humanInFlight++;
+  else aiInFlight++;
   if (idx === 0) pendingCobalt++;
   else pendingVermilion++;
 
@@ -513,7 +527,8 @@ function firePull(team: TeamId, who: "human" | "ai" = "human") {
 
   return client.pullAs(who, team).then(
     ({ ms, block }) => {
-      inFlight = Math.max(0, inFlight - 1);
+      if (who === "human") humanInFlight = Math.max(0, humanInFlight - 1);
+      else aiInFlight = Math.max(0, aiInFlight - 1);
       if (idx === 0) pendingCobalt = Math.max(0, pendingCobalt - 1);
       else pendingVermilion = Math.max(0, pendingVermilion - 1);
       lastLatencyMs = ms;
@@ -524,14 +539,18 @@ function firePull(team: TeamId, who: "human" | "ai" = "human") {
       void refreshSession();
     },
     (e: unknown) => {
-      inFlight = Math.max(0, inFlight - 1);
+      if (who === "human") humanInFlight = Math.max(0, humanInFlight - 1);
+      else aiInFlight = Math.max(0, aiInFlight - 1);
       if (idx === 0) pendingCobalt = Math.max(0, pendingCobalt - 1);
       else pendingVermilion = Math.max(0, pendingVermilion - 1);
       if (who === "human" && needsTokens(e) && Date.now() - lastRefillAttempt > 4000) {
         lastRefillAttempt = Date.now();
         setStatus("Topping up session tokens…", 4000);
         void client.fund(true).then(() => setStatus("Ready to pull!", 1800), error => setStatus(whyNot(error), 4000));
-      } else {
+      } else if (who === "ai" && needsTokens(e) && Date.now() - lastAiRefillAttempt > 4000) {
+        lastAiRefillAttempt = Date.now();
+        void client.prepareAI(true).catch(() => {});
+      } else if (who === "human") {
         setStatus(whyNot(e), 3200);
       }
       renderArena(confirmedState);
@@ -541,7 +560,8 @@ function firePull(team: TeamId, who: "human" | "ai" = "human") {
 }
 
 const stopHolds: (() => void)[] = [];
-// Hold-to-pull button binding (~110 ms repeat)
+const holdInterval = () => (mode === "ai" ? AI_HOLD_INTERVAL_MS : HOLD_INTERVAL_MS);
+// Hold-to-pull button binding (slower in AI mode so tapping beats holding)
 function bindPullButton(btn: HTMLButtonElement, team: TeamId) {
   let holdTimer: number | undefined;
   const stopHold = () => {
@@ -566,7 +586,7 @@ function bindPullButton(btn: HTMLButtonElement, team: TeamId) {
         return;
       }
       firePull(team);
-    }, HOLD_INTERVAL_MS);
+    }, holdInterval());
   });
 
   btn.addEventListener("pointerup", stopHold);
@@ -597,7 +617,7 @@ function startKeyHold(team: TeamIndex) {
       return;
     }
     firePull(toTeamId(team));
-  }, HOLD_INTERVAL_MS);
+  }, holdInterval());
   keyHolds.set(team, timer);
 }
 
