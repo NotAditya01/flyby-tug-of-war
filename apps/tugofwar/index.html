@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f7efe0" />
+    <title>Tug of War · Flyby</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas
+      id="arena-canvas"
+      class="arena-canvas"
+      aria-label="Sunlit tug-of-war arena. Tap the left half to pull Cobalt or the right half to pull Vermilion."
+    ></canvas>
+
+    <div class="hud">
+      <!-- Top Broadcast Scoreboard floating over the sky -->
+      <header class="scoreboard" aria-label="Match scoreboard">
+        <div class="team-score team-cobalt">
+          <div class="team-meta">
+            <span class="team-name">Cobalt</span>
+            <div class="win-stars" id="cobalt-stars" aria-label="0 Stellar wins"></div>
+          </div>
+          <span class="score-value" id="cobalt-pulls">0</span>
+        </div>
+
+        <div class="center-bug">
+          <div class="round-pill" id="round-pill">Round 1</div>
+          <div class="progress-text" id="progress-text" title="Round ends at a lead of 25 or 40 total pulls">
+            0 / 40
+          </div>
+        </div>
+
+        <div class="team-score team-vermilion">
+          <span class="score-value" id="vermilion-pulls">0</span>
+          <div class="team-meta">
+            <span class="team-name">Vermilion</span>
+            <div class="win-stars" id="vermilion-stars" aria-label="0 Stellar wins"></div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Connecting / Startup Pill -->
+      <div class="startup-overlay" id="startup-overlay" role="status" aria-live="polite">
+        <div class="startup-pill" id="startup-pill">
+          <span class="startup-spinner" id="startup-spinner" aria-hidden="true"></span>
+          <span id="startup-text">Connecting to Stellar Testnet…</span>
+        </div>
+      </div>
+
+      <!-- Dramatic Round-Win Settlement Banner (visible only when roundReady) -->
+      <section class="round-banner" id="round-banner" aria-live="assertive" hidden>
+        <div class="round-card" id="round-card">
+          <h2 class="round-headline" id="round-headline">Cobalt wins Round 1!</h2>
+          <p class="round-sub" id="round-sub">Ready to settle on Stellar Testnet</p>
+          <button type="button" class="settle-btn" id="settle-btn">
+            <span id="settle-label">Settle Round on Stellar</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Brief celebratory toast after settlement -->
+      <div class="win-toast" id="win-toast" role="status" aria-live="polite" hidden>
+        <span id="win-toast-text"></span>
+      </div>
+
+      <!-- Bottom Tactile Arcade Controls -->
+      <div class="controls-dock">
+        <div class="controls-row">
+          <button
+            type="button"
+            class="pedal pedal-cobalt"
+            id="pull-cobalt"
+            aria-label="Pull Cobalt (key A or Left Arrow)"
+            aria-disabled="true"
+            disabled
+          >
+            <span class="pedal-face">
+              <span class="pedal-label">Pull Cobalt</span>
+              <kbd class="keycap">A</kbd>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="pedal pedal-vermilion"
+            id="pull-vermilion"
+            aria-label="Pull Vermilion (key L or Right Arrow)"
+            aria-disabled="true"
+            disabled
+          >
+            <span class="pedal-face">
+              <kbd class="keycap">L</kbd>
+              <span class="pedal-label">Pull Vermilion</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Quiet single hairline bottom utility bar -->
+        <footer class="utility-bar">
+          <span class="status-text" id="status-text" aria-live="polite">Connecting…</span>
+
+          <div class="utility-actions">
+            <button type="button" class="util-link" id="checkpoint-btn" aria-disabled="true" disabled>
+              Checkpoint to Stellar
+            </button>
+            <span class="util-sep" aria-hidden="true">·</span>
+            <button type="button" class="util-link" id="sound-btn" aria-pressed="false">
+              Sound On
+            </button>
+            <span class="util-sep" id="contract-sep" aria-hidden="true" hidden>·</span>
+            <a
+              class="util-link"
+              id="link-stellar"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >Stellar Contract ↗</a>
+            <span class="util-sep trust-sep" aria-hidden="true">·</span>
+            <span class="trust-notice" id="trust-notice">
+              Stellar Testnet · Flyby (~10 ms blocks) · Operator trusted (prototype)
+            </span>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

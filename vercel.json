@@ -1,0 +1,5 @@
+{
+  "installCommand": "npm install",
+  "buildCommand": "VITE_GATEWAY=https://session.flyby.network VITE_FLYBY=https://flyby.network npm run build -w @flyby/tugofwar",
+  "outputDirectory": "apps/tugofwar/dist"
+}
