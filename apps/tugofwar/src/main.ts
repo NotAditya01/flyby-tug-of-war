@@ -118,6 +118,7 @@ let readyToPlay = false;
 let synced = false;
 let retryRead: number | undefined;
 let settling = false;
+let autoResetting = false;
 let humanInFlight = 0;
 let aiInFlight = 0;
 let pendingCobalt = 0;
@@ -205,9 +206,30 @@ async function enter(next: typeof mode) {
   try {
     await client.prepareAI();
     if (id !== generation) return;
+    if (!synced) await refreshSession();
+    if (id !== generation) return;
+    if (confirmedState && isSettleReady(confirmedState)) {
+      autoResetting = true;
+      settling = true;
+      roundBannerEl.hidden = true;
+      renderControls();
+      setStartup("loading", "Resetting arena for your match…");
+      try {
+        const stellar = await client.settleRound();
+        if (stellar) renderStellar(stellar);
+        await refreshSession();
+      } catch (resetErr) {
+        console.warn("Auto-settle before AI match failed:", resetErr);
+      } finally {
+        autoResetting = false;
+        settling = false;
+      }
+      if (id !== generation) return;
+    }
     setStartup(synced ? "hidden" : "loading", "Syncing arena…");
     aiReady = true;
     counting = true;
+    renderArena(confirmedState);
     renderControls();
   } catch (error) {
     if (id === generation) setStartup("error", whyNot(error));
@@ -367,7 +389,7 @@ function renderArena(state: ArenaState | null) {
   wasHighTension = highTension;
 
   const roundReady = state ? isSettleReady(state) : false;
-  if (roundReady && state) {
+  if (roundReady && state && !autoResetting && !(mode === "ai" && !aiReady)) {
     let winnerKey: "cobalt" | "vermilion" | "draw" = "draw";
     let headline = `Round ${state.round} is a draw!`;
     if (state.cyanPulls > state.emberPulls) {
@@ -439,10 +461,12 @@ function applySessionState(next: ArenaState | null) {
       winner = 1;
       msg = `Round ${prev.round} settled — Vermilion takes the star!`;
     }
-    if (mode !== "menu") sound.playVictory();
-    game.triggerVictory(winner);
-    if (mode !== "menu") showWinToast(msg);
-    if (mode === "ai") {
+    if (mode !== "menu" && !autoResetting) {
+      sound.playVictory();
+      game.triggerVictory(winner);
+      showWinToast(msg);
+    }
+    if (mode === "ai" && !autoResetting) {
       counting = true;
       streak.hidden = true;
       taps = 0;

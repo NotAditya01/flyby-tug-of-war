@@ -850,7 +850,7 @@ nav :hover { text-decoration: underline; text-underline-offset: 3px; }
 #side :last-child[aria-checked=true] { background: var(--vermilion) !important; }
 #start { width: 146px; min-height: 43px; font-size: 18px; margin-bottom: 4px; border-radius: 10px; }
 small { display: block; margin-top: 9px; color: var(--ink-soft); }
-#menu { position: absolute; left: 12px; top: max(12px, env(safe-area-inset-top)); width: 86px; min-height: 36px; font-size: 16px; border-radius: 11px; z-index: 8; }
+#menu { position: absolute; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); width: auto; padding: 0 14px; min-height: 36px; font-size: 16px; border-radius: 11px; white-space: nowrap; z-index: 8; }
 #countdown {
   position: absolute;
   top: 33%;
